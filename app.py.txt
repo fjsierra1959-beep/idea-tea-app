@@ -1,0 +1,144 @@
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import numpy as np
+from io import BytesIO
+from datetime import datetime
+
+# Configuración de página
+st.set_page_config(page_title="IDEA-Digital: Director", layout="wide")
+
+# --- FUNCIONES DE LÓGICA CLÍNICA ---
+def clasificar_nivel_dsm5(puntaje):
+    if puntaje < 25:
+        return "Nivel 1 (Apoyo)"
+    elif 25 <= puntaje < 50:
+        return "Nivel 2 (Apoyo Notable)"
+    else:
+        return "Nivel 3 (Apoyo Muy Notable)"
+
+def generar_datos_ficticios():
+    # Genera 50 pacientes simulados para pruebas
+    ids = [f"PAC-{i:03d}" for i in range(1, 51)]
+    edades = np.random.randint(2, 16, 50)
+    totales = []
+    sociales = []
+    rigideces = []
+    
+    for _ in range(50):
+        # Simulamos distribución realista: más casos moderados/severos en instituciones
+        base_social = np.random.randint(5, 48) 
+        base_rigidez = np.random.randint(5, 48)
+        totales.append(base_social + base_rigidez)
+        sociales.append(base_social)
+        rigideces.append(base_rigidez)
+        
+    df_ficticio = pd.DataFrame({
+        "ID": ids,
+        "Edad": edades,
+        "Total_IDEA": totales,
+        "Dim_Social": sociales,
+        "Dim_Rigidez": rigideces,
+        "Fecha": [datetime.now().date() for _ in range(50)]
+    })
+    return df_ficticio
+
+# --- INTERFAZ ---
+st.title("🧩 IDEA-Digital: Herramienta de Gestión TEA")
+
+modo = st.sidebar.radio("Modo de Uso:", ["Evaluación Individual", "Gestión Institucional (Director)"])
+
+# MODO 1: INDIVIDUAL
+if modo == "Evaluación Individual":
+    st.subheader("Evaluación Clínica Individual")
+    col1, col2 = st.columns(2)
+    
+    # Simulación rápida de inputs para visualizar
+    dimensiones = ["Relación Social", "Atención Conjunta", "Intersubjetividad", 
+                   "Funciones Comunicativas", "Lenguaje Expresivo", "Lenguaje Receptivo",
+                   "Anticipación", "Flexibilidad", "Sentido Actividad", 
+                   "Ficción", "Imitación", "Suspensión"]
+    
+    puntajes = []
+    with col1:
+        st.markdown("**Esfera Social y Comunicativa**")
+        for d in dimensiones[:6]:
+            puntajes.append(st.slider(d, 0, 8, 2, step=2))
+    with col2:
+        st.markdown("**Esfera de Anticipación y Simbolización**")
+        for d in dimensiones[6:]:
+            puntajes.append(st.slider(d, 0, 8, 4, step=2))
+            
+    total = sum(puntajes)
+    
+    # Gráfico Radar
+    fig = go.Figure(go.Scatterpolar(r=puntajes, theta=dimensiones, fill='toself'))
+    fig.update_layout(polar=dict(radialaxis=dict(visible=True, range=[0, 8])), title="Perfil Riviere")
+    st.plotly_chart(fig, use_container_width=True)
+    
+    st.metric("Puntaje Total", total)
+    st.info(f"Nivel Sugerido: {clasificar_nivel_dsm5(total)}")
+
+# MODO 2: GESTIÓN (AQUÍ ESTÁ LA MAGIA PARA TU PRUEBA)
+else:
+    st.header("📈 Panel de Control Institucional")
+    st.markdown("Use este panel para visualizar estadísticas globales de su institución.")
+    
+    col_up1, col_up2 = st.columns([1, 2])
+    
+    with col_up1:
+        st.markdown("### 1. Obtener datos de prueba")
+        st.caption("Si no tiene datos reales aún, descargue este Excel simulado.")
+        
+        # Botón para generar Excel de prueba
+        df_test = generar_datos_ficticios()
+        output = BytesIO()
+        with pd.ExcelWriter(output, engine='xlsxwriter') as writer:
+            df_test.to_excel(writer, index=False)
+        processed_data = output.getvalue()
+        
+        st.download_button(
+            label="📥 Descargar Excel de Ejemplo (50 niños)",
+            data=processed_data,
+            file_name="pacientes_prueba.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+
+    with col_up2:
+        st.markdown("### 2. Cargar datos para análisis")
+        uploaded_file = st.file_uploader("Suba el archivo Excel aquí", type=["xlsx"])
+
+    st.divider()
+
+    if uploaded_file is not None:
+        try:
+            df = pd.read_excel(uploaded_file)
+            df['Nivel_DSM5'] = df['Total_IDEA'].apply(clasificar_nivel_dsm5)
+            
+            # KPI
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Pacientes", len(df))
+            k2.metric("Edad Media", f"{df['Edad'].mean():.1f} años")
+            k3.metric("Severidad Promedio", f"{df['Total_IDEA'].mean():.0f}/96")
+            pct_sev = (len(df[df['Nivel_DSM5'].str.contains("Nivel 3")]) / len(df)) * 100
+            k4.metric("% Casos Severos (N3)", f"{pct_sev:.0f}%")
+            
+            # Gráficos
+            c1, c2 = st.columns(2)
+            
+            with c1:
+                st.subheader("Distribución de Severidad")
+                fig_pie = px.pie(df, names='Nivel_DSM5', hole=0.4, color_discrete_sequence=px.colors.qualitative.Pastel)
+                st.plotly_chart(fig_pie, use_container_width=True)
+                
+            with c2:
+                st.subheader("Mapa de Calor: Edad vs Complejidad")
+                fig_scat = px.scatter(df, x='Edad', y='Total_IDEA', color='Nivel_DSM5', size='Dim_Social')
+                st.plotly_chart(fig_scat, use_container_width=True)
+                
+            st.subheader("Registro Detallado")
+            st.dataframe(df)
+            
+        except Exception as e:
+            st.error(f"Error: {e}")
